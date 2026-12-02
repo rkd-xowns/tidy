@@ -180,12 +180,13 @@ func scanJunk(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [J
 // MARK: 화면
 
 enum Page: String, CaseIterable, Identifiable {
-    case memory, storage
+    case memory, storage, about
     var id: String { rawValue }
-    var title: String { self == .memory ? L("램", "Memory") : L("저장공간", "Storage") }
-    var icon: String { self == .memory ? "memorychip" : "internaldrive" }
+    var title: String { self == .memory ? L("램", "Memory") : self == .storage ? L("저장공간", "Storage") : L("정보·문의", "About & Contact") }
+    var icon: String { self == .memory ? "memorychip" : self == .storage ? "internaldrive" : "info.circle" }
     var blurb: String {
-        self == .memory
+        if self == .about { return L("버전, 문의, 만든 사람.", "Version, contact, credits.") }
+        return self == .memory
             ? L("맥은 남는 램을 캐시로 써서 늘 차 있는 게 정상임. 색이 노랑·빨강이면 램이 모자란 것이니 많이 쓰는 앱을 꺼 보기.",
                 "Macs use spare memory as cache, so it's normal for it to look full. If the color turns yellow or red, quit apps that use a lot.")
             : L("큰 캐시와 파일을 찾아 휴지통으로 옮김. 바로 지우지 않아서 휴지통에서 되돌릴 수 있음.",
@@ -212,7 +213,11 @@ struct MainView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .top], 20)
                 Group {
-                    if p == .memory { MemoryPage(m: m) } else { StoragePage(m: m) }
+                    switch p {
+                    case .memory: MemoryPage(m: m)
+                    case .storage: StoragePage(m: m)
+                    case .about: AboutPage()
+                    }
                 }
                 .formStyle(.grouped)
                 Text(m.status.isEmpty ? " " : m.status).font(.callout).foregroundStyle(.secondary)
@@ -229,6 +234,29 @@ struct MainView: View {
 }
 
 // 위아래로 쓴 양을 보여 주는 막대
+struct AboutPage: View {
+    var body: some View {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        Form {
+            Section {
+                LabeledContent(L("앱", "App"), value: L("깨끄치 (Tidy)", "Tidy"))
+                LabeledContent(L("버전", "Version"), value: v)
+                LabeledContent(L("만든 사람", "Made by"), value: "nadogaebal (rkd-xowns)")
+            }
+            Section(L("문의·버그 제보", "Contact & bug reports")) {
+                Link("support@nadogaebal.com", destination: URL(string: "mailto:support@nadogaebal.com?subject=Tidy%20\(v)")!)
+                Link("nadogaebal.com", destination: URL(string: "https://nadogaebal.com")!)
+            }
+            Section(L("크레딧", "Credits")) {
+                Text(L("Swift와 SwiftUI로 만듦. 아이콘은 SF Symbols와 직접 그린 그림을 씀. 외부 라이브러리는 쓰지 않음.",
+                       "Built with Swift and SwiftUI. Icon is hand-drawn; menu icons are SF Symbols. No third-party libraries."))
+                    .foregroundStyle(.secondary)
+                Text("Copyright © 2026 nadogaebal. All rights reserved.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 struct Meter: View {
     let value: Double, color: Color
     var body: some View {
@@ -395,19 +423,19 @@ struct StoragePage: View {
         info.isEnabled = false
         menu.addItem(info)
         menu.addItem(.separator())
-        menu.addItem(MenuAction(L("Tidy 열기…", "Open Tidy…")) { [unowned self] in openWindow() })
+        menu.addItem(MenuAction(L("깨끄치 열기…", "Open Tidy…")) { [unowned self] in openWindow() })
         let login = SMAppService.mainApp.status == .enabled
         menu.addItem(MenuAction(L("로그인할 때 열기", "Open at login"), on: login) {
             if login { try? SMAppService.mainApp.unregister() } else { try? SMAppService.mainApp.register() }
         })
         menu.addItem(.separator())
-        menu.addItem(MenuAction(L("Tidy 끝내기", "Quit Tidy")) { NSApp.terminate(nil) })
+        menu.addItem(MenuAction(L("깨끄치 끝내기", "Quit Tidy")) { NSApp.terminate(nil) })
     }
 
     func openWindow() {
         if win == nil {
             let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-            w.title = "Tidy"
+            w.title = L("깨끄치", "Tidy")
             w.contentView = NSHostingView(rootView: MainView(m: m))
             w.isReleasedWhenClosed = false
             w.delegate = self
