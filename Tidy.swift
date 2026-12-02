@@ -88,6 +88,12 @@ func sizeOf(_ u: URL) -> Int64 {
     return t
 }
 
+// 깨끄치가 휴지통으로 옮긴 것의 기록(되돌리기용)
+struct Trashed: Codable, Identifiable {
+    let orig: String, trash: String, size: Int64, date: Date
+    var id: String { trash }
+}
+
 enum JunkKind { case cache, dev, download }
 
 struct Junk: Identifiable {
@@ -128,6 +134,7 @@ func scanJunk(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [J
     @Published var scanning = false
     @Published var scanned = false
     @Published var status = ""
+    @Published var trashed: [Trashed] = (try? JSONDecoder().decode([Trashed].self, from: UserDefaults.standard.data(forKey: "trashed") ?? Data())) ?? []
     private var icons: [pid_t: NSImage] = [:]   // 앱 아이콘은 크고 비싸서 22pt로 한 번만 만들어 둠
 
     func icon(_ a: NSRunningApplication) -> NSImage {
@@ -163,13 +170,39 @@ func scanJunk(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [J
         }
     }
 
+    func saveTrashed() { UserDefaults.standard.set(try? JSONEncoder().encode(trashed), forKey: "trashed") }
+
+    // 기록 중 아직 휴지통에 있는 것만 남김(비웠으면 되살릴 수 없음)
+    func refreshTrashed() {
+        trashed.removeAll { !FileManager.default.fileExists(atPath: $0.trash) }
+        saveTrashed()
+    }
+
+    func putBack(_ t: Trashed) {
+        let from = URL(fileURLWithPath: t.trash), to = URL(fileURLWithPath: t.orig)
+        if FileManager.default.fileExists(atPath: t.orig) {
+            status = L("원래 자리에 같은 이름이 이미 있어서 못 되돌림.", "Something with the same name is already at the original location."); return
+        }
+        do {
+            try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: from, to: to)
+            trashed.removeAll { $0.id == t.id }; saveTrashed(); disk = diskInfo()
+            status = L("되돌림: \(to.lastPathComponent)", "Put back: \(to.lastPathComponent)")
+        } catch { status = L("못 되돌림: \(error.localizedDescription)", "Couldn't put back: \(error.localizedDescription)") }
+    }
+
     var picked: [Junk] { junk.filter(\.on) }
 
     func trashPicked() {
         var freed: Int64 = 0, failed = 0
         for j in picked {
-            do { try FileManager.default.trashItem(at: j.url, resultingItemURL: nil); freed += j.size } catch { failed += 1 }
+            var res: NSURL?
+            do {
+                try FileManager.default.trashItem(at: j.url, resultingItemURL: &res); freed += j.size
+                if let r = res as URL? { trashed.append(Trashed(orig: j.url.path, trash: r.path, size: j.size, date: Date())) }
+            } catch { failed += 1 }
         }
+        saveTrashed()
         junk.removeAll { j in j.on && !FileManager.default.fileExists(atPath: j.url.path) }
         disk = diskInfo()
         status = L("휴지통으로 옮김: \(bytes(freed)). 휴지통을 비우면 공간이 생김.", "Moved \(bytes(freed)) to the Trash. Empty the Trash to free the space.")
@@ -180,11 +213,12 @@ func scanJunk(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [J
 // MARK: 화면
 
 enum Page: String, CaseIterable, Identifiable {
-    case memory, storage, about
+    case memory, storage, restore, about
     var id: String { rawValue }
-    var title: String { self == .memory ? L("램", "Memory") : self == .storage ? L("저장공간", "Storage") : L("정보·문의", "About & Contact") }
-    var icon: String { self == .memory ? "memorychip" : self == .storage ? "internaldrive" : "info.circle" }
+    var title: String { self == .memory ? L("램", "Memory") : self == .storage ? L("저장공간", "Storage") : self == .restore ? L("되돌리기", "Restore") : L("정보·문의", "About & Contact") }
+    var icon: String { self == .memory ? "memorychip" : self == .storage ? "internaldrive" : self == .restore ? "arrow.uturn.backward.circle" : "info.circle" }
     var blurb: String {
+        if self == .restore { return L("깨끄치가 휴지통으로 옮긴 것을 원래 자리로 되돌림. 휴지통을 비운 것은 맥 구조상 앱이 살릴 수 없음.", "Puts back what Tidy moved to the Trash. Items already emptied from the Trash can't be recovered by an app.") }
         if self == .about { return L("버전, 문의, 만든 사람.", "Version, contact, credits.") }
         return self == .memory
             ? L("맥은 남는 램을 캐시로 써서 늘 차 있는 게 정상임. 색이 노랑·빨강이면 램이 모자란 것이니 많이 쓰는 앱을 꺼 보기.",
@@ -216,6 +250,7 @@ struct MainView: View {
                     switch p {
                     case .memory: MemoryPage(m: m)
                     case .storage: StoragePage(m: m)
+                    case .restore: RestorePage(m: m)
                     case .about: AboutPage()
                     }
                 }
@@ -316,6 +351,37 @@ struct MemoryPage: View {
                 try? await Task.sleep(for: .seconds(3))
             }
         }
+    }
+}
+
+struct RestorePage: View {
+    @ObservedObject var m: Model
+    var body: some View {
+        Form {
+            Section {
+                if m.trashed.isEmpty { Text(L("되돌릴 항목이 없음", "Nothing to put back")).foregroundStyle(.secondary) }
+                ForEach(m.trashed.sorted { $0.date > $1.date }) { t in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text((t.orig as NSString).lastPathComponent).lineLimit(1)
+                            Text((t.orig as NSString).deletingLastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                        }
+                        Spacer()
+                        Text(bytes(t.size)).monospacedDigit().foregroundStyle(.secondary)
+                        Button(L("되돌리기", "Put back")) { m.putBack(t) }
+                    }
+                }
+            } header: { Text(L("깨끄치가 옮긴 항목(휴지통에 남은 것)", "Moved by Tidy (still in the Trash)")) }
+            Section {
+                Button { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Time Machine.app")) } label: {
+                    Label(L("타임머신 열기", "Open Time Machine"), systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity)
+                }.controlSize(.large)
+            } footer: {
+                Text(L("이미 비운 파일은 타임머신 백업이 있을 때만 거기서 찾을 수 있음.", "Files already emptied can only be found in a Time Machine backup, if you have one."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { m.refreshTrashed() }
     }
 }
 
