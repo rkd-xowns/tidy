@@ -30,10 +30,15 @@ cat > $APP/Contents/Info.plist <<EOF
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 nadogaebal. All rights reserved.</string>
   <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>ko</string></array>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
 EOF
+# 한국어 맥에서는 이름이 "깨끄치"로 보임
+mkdir -p $APP/Contents/Resources/ko.lproj
+printf '"CFBundleDisplayName" = "깨끄치";\n"CFBundleName" = "깨끄치";\n' > $APP/Contents/Resources/ko.lproj/InfoPlist.strings
 # Developer ID 인증서가 있으면 공증용 서명(하드닝 런타임), 없으면 임시 서명
 ID=$(security find-identity -v -p codesigning | grep -o '"Developer ID Application[^"]*"' | head -1 | tr -d '"')
 if [ -n "$ID" ]; then
